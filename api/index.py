@@ -12,3 +12,4 @@ from app.main import app
 
 # Initialize SQLite schema, default users, collections, and sample documents on cold start
 init_db()
+
