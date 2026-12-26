@@ -62,3 +62,32 @@ def test_pdf_parser_recovers_missing_eof():
         assert "Atlas" in parsed.total_text
     finally:
         os.remove(tmp_pdf)
+
+def test_pdf_parser_recovers_missing_xref_and_misnamed_files():
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    prd_path = os.path.join(root_dir, "Enterprise_RAG_Knowledge_Assistant_PRD.pdf")
+    if os.path.exists(prd_path):
+        raw = open(prd_path, "rb").read()
+        # Strip entire xref table + startxref + %%EOF (triggers pypdf 'startxref not found')
+        cut = raw.rfind(b"\nxref")
+        if cut > 0:
+            broken = raw[:cut]
+            with tempfile.NamedTemporaryFile("wb", suffix=".pdf", delete=False) as f:
+                f.write(broken)
+                tmp_pdf = f.name
+            try:
+                parsed = get_parser(tmp_pdf).parse(tmp_pdf, "no_xref.pdf")
+                assert len(parsed.pages) >= 1
+                assert len(parsed.total_text) > 50
+            finally:
+                os.remove(tmp_pdf)
+
+    # Plain-text/markdown accidentally saved with .pdf extension
+    with tempfile.NamedTemporaryFile("w", suffix=".pdf", delete=False, encoding="utf-8") as f:
+        f.write("# Project PRD\n\nThis document describes the AI Interview Bot requirements.")
+        tmp_txt_pdf = f.name
+    try:
+        parsed = get_parser(tmp_txt_pdf).parse(tmp_txt_pdf, "misnamed.pdf")
+        assert "AI Interview Bot" in parsed.total_text
+    finally:
+        os.remove(tmp_txt_pdf)
