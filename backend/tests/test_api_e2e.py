@@ -213,3 +213,14 @@ def test_reindex_missing_document_returns_404(client: TestClient):
     resp = client.post("/api/v1/documents/nonexistent-id-123/reindex", headers={"Authorization": f"Bearer {token}"})
     assert resp.status_code == 404
 
+def test_vercel_cors_preflight_allowed(client: TestClient):
+    resp = client.options(
+        "/api/v1/chat/ask",
+        headers={
+            "Origin": "https://rag-project-n55k.vercel.app",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "https://rag-project-n55k.vercel.app"
+

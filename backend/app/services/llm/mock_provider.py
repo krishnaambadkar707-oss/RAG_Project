@@ -1,4 +1,6 @@
+import math
 import re
+from collections import Counter
 from typing import List, Optional
 from app.services.llm.base import LLMProvider, LLMResponse
 
@@ -14,7 +16,8 @@ STOP_WORDS = {
 class MockLLMProvider(LLMProvider):
     """
     Extractive grounded LLM simulation engine for local zero-cost execution, testing,
-    and reliable offline demos. Grounds every statement and enforces strict abstention.
+    and reliable offline demos. Uses IDF-weighted keyword matching, deduplicates
+    repeated headers, and enforces strict abstention.
     """
     def __init__(self, model_name: str = "atlas-grounded-synthesizer-v1"):
         self._model = model_name
@@ -22,6 +25,15 @@ class MockLLMProvider(LLMProvider):
     @property
     def model_name(self) -> str:
         return self._model
+
+    @staticmethod
+    def _is_boilerplate_header(text: str) -> bool:
+        low = text.lower().strip()
+        if re.search(r"\bpage\s+\d+\b", low) and len(text.split()) <= 10:
+            return True
+        if not text.endswith((".", "!", "?", ":")) and len(text.split()) <= 8:
+            return True
+        return False
 
     def generate_grounded_answer(
         self,
@@ -45,7 +57,21 @@ class MockLLMProvider(LLMProvider):
         # Require meaningful overlap to avoid citing unrelated chunks
         min_overlap = 1 if len(q_keywords) <= 2 else 2
 
+        # Compute document-frequency across retrieved chunks so generic corpus words
+        # (like "atlas" or "knowledge") don't drown out specific query terms.
+        n_docs = len(retrieved_contexts)
+        df = Counter()
+        for item in retrieved_contexts:
+            chunk_terms = set(re.findall(r"[a-z0-9#]+", (item.get("text", "") + " " + (item.get("section_title") or "")).lower()))
+            for kw in q_keywords:
+                if kw in chunk_terms:
+                    df[kw] += 1
+
+        idf = {kw: math.log((n_docs + 1.0) / (df[kw] + 1.0)) + 1.0 for kw in q_keywords}
+
         scored_snippets = []
+        seen_normalized = set()
+
         for idx, item in enumerate(retrieved_contexts):
             text = item.get("text", "")
             # Split cleanly on sentence endings and line breaks so bullet items stay crisp
@@ -53,26 +79,35 @@ class MockLLMProvider(LLMProvider):
             matching_sentences = []
 
             for seg in segments:
-                clean_seg = seg.strip().lstrip("-*• ").strip()
-                if len(clean_seg) < 8:
+                clean_seg = re.sub(r"\s+", " ", seg.strip().lstrip("-*• ").strip())
+                if len(clean_seg) < 12:
                     continue
                 seg_words = set(re.findall(r"[a-z0-9#]+", clean_seg.lower()))
                 overlap = seg_words & q_keywords
                 if overlap:
-                    score = len(overlap) / max(1, len(q_keywords))
-                    # Prefer substantive body sentences over short heading lines
-                    is_heading = (not clean_seg.endswith((".", "!", "?", ":"))) and len(clean_seg.split()) <= 8
-                    effective_rank = (len(overlap) - (1.5 if is_heading else 0.0)) + score
+                    idf_score = sum(idf[w] for w in overlap)
+                    coverage = len(overlap) / max(1, len(q_keywords))
+                    is_header = self._is_boilerplate_header(clean_seg)
+                    effective_rank = idf_score + coverage - (2.0 if is_header else 0.0)
                     matching_sentences.append((len(overlap), effective_rank, clean_seg))
 
             if matching_sentences:
                 matching_sentences.sort(key=lambda x: (x[1], x[0]), reverse=True)
-                best_overlap, best_ratio, top_sent = matching_sentences[0]
+                best_overlap, best_rank, top_sent = matching_sentences[0]
                 section_words = set(re.findall(r"[a-z0-9#]+", (item.get("section_title") or "").lower()))
                 chunk_words = set(re.findall(r"[a-z0-9#]+", text.lower())) | section_words
                 chunk_overlap = len(chunk_words & q_keywords)
 
                 if best_overlap >= min_overlap or chunk_overlap >= min_overlap:
+                    # Skip pure boilerplate header snippets when better content exists
+                    if self._is_boilerplate_header(top_sent) and best_overlap < min_overlap:
+                        continue
+
+                    norm_key = re.sub(r"\W+", "", top_sent.lower())[:80]
+                    if norm_key in seen_normalized:
+                        continue
+                    seen_normalized.add(norm_key)
+
                     # If the top matching line introduces a list (ends with ":"), attach its bullet items
                     combined = top_sent
                     if top_sent.rstrip().endswith(":"):
@@ -88,11 +123,11 @@ class MockLLMProvider(LLMProvider):
                                 if list_items:
                                     combined = f"{top_sent}\n" + "\n".join(list_items)
                                 break
-                    elif len(matching_sentences) > 1 and matching_sentences[1][0] >= 1 and matching_sentences[1][2] != top_sent:
+                    elif len(matching_sentences) > 1 and not self._is_boilerplate_header(matching_sentences[1][2]) and matching_sentences[1][2] != top_sent:
                         combined = f"{top_sent} {matching_sentences[1][2]}"
-                    scored_snippets.append((best_overlap + best_ratio, idx + 1, f"{combined} [{idx + 1}]"))
 
-        # Check aggregate keyword coverage across retrieved passages before answering
+                    scored_snippets.append((best_rank, idx + 1, f"{combined} [{idx + 1}]"))
+
         if not scored_snippets:
             return LLMResponse(
                 text="I couldn't find enough evidence in the selected documents to answer confidently.",

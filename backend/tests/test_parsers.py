@@ -40,3 +40,25 @@ def test_empty_file_rejection():
             parser.parse(f_path, "empty.txt")
     finally:
         os.remove(f_path)
+
+def test_pdf_parser_recovers_missing_eof():
+    root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    prd_path = os.path.join(root_dir, "Enterprise_RAG_Knowledge_Assistant_PRD.pdf")
+    if not os.path.exists(prd_path):
+        pytest.skip("Seed PRD PDF not present")
+
+    raw = open(prd_path, "rb").read()
+    # Strip trailing %%EOF to simulate a mildly truncated real-world PDF
+    truncated = raw.rsplit(b"%%EOF", 1)[0]
+
+    with tempfile.NamedTemporaryFile("wb", suffix=".pdf", delete=False) as f:
+        f.write(truncated)
+        tmp_pdf = f.name
+
+    try:
+        parser = get_parser(tmp_pdf)
+        parsed = parser.parse(tmp_pdf, "truncated_prd.pdf")
+        assert len(parsed.pages) >= 1
+        assert "Atlas" in parsed.total_text
+    finally:
+        os.remove(tmp_pdf)

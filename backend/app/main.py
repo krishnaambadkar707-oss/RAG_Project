@@ -32,14 +32,21 @@ app = FastAPI(
 )
 
 # CORS configuration
+import os
 safe_origins = [o for o in settings.CORS_ORIGINS if o != "*"]
 for dev_port in ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "http://127.0.0.1:5174"]:
     if dev_port not in safe_origins:
         safe_origins.append(dev_port)
+for env_host in [os.getenv("VERCEL_URL"), os.getenv("VERCEL_PROJECT_PRODUCTION_URL")]:
+    if env_host:
+        origin = env_host if env_host.startswith("http") else f"https://{env_host}"
+        if origin not in safe_origins:
+            safe_origins.append(origin)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=safe_origins,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
