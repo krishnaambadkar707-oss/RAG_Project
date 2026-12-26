@@ -65,12 +65,35 @@ class DocumentOut(BaseModel):
 class DocumentDetail(DocumentOut):
     chunks: List[ChunkOut] = []
 
+class ClientChunkIn(BaseModel):
+    chunk_index: int
+    text: str
+    page_number: Optional[int] = None
+    section_title: Optional[str] = None
+    content_hash: Optional[str] = None
+
+class ClientDocumentIn(BaseModel):
+    id: Optional[str] = None
+    original_name: str
+    mime_type: str = "application/pdf"
+    size_bytes: int = 0
+    content_hash: str
+    collection_id: Optional[str] = None
+    collection_name: Optional[str] = None
+    chunks: List[ClientChunkIn] = []
+
 class DocumentUploadResponse(BaseModel):
     document_id: str
     original_name: str
     status: str
     message: str
     error_message: Optional[str] = None
+    content_hash: Optional[str] = None
+    size_bytes: Optional[int] = None
+    mime_type: Optional[str] = None
+    collection_id: Optional[str] = None
+    collection_name: Optional[str] = None
+    chunks: List[ChunkOut] = []
 
 class DocumentUpdate(BaseModel):
     collection_id: Optional[str] = None
@@ -133,6 +156,7 @@ class AskRequest(BaseModel):
     question: str
     conversation_id: Optional[str] = None
     collection_ids: Optional[List[str]] = None
+    client_documents: Optional[List[ClientDocumentIn]] = None
 
 class AskResponse(BaseModel):
     answer: str

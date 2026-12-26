@@ -6,6 +6,9 @@ import {
 import { DocumentItem, DocumentDetail, DocumentStatus } from '../types';
 import { api } from '../api/client';
 import { useScope } from '../context/ScopeContext';
+import {
+  getCachedDocs, saveCachedDoc, removeCachedDoc, updateCachedDocCollection
+} from '../utils/clientDocCache';
 
 export const LibraryView: React.FC = () => {
   const { collections, reloadCollections } = useScope();
@@ -21,24 +24,36 @@ export const LibraryView: React.FC = () => {
   const [uploadCollectionId, setUploadCollectionId] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
-  const [isEphemeral, setIsEphemeral] = useState(false);
-
-  useEffect(() => {
-    api.getSystemInfo().then(info => setIsEphemeral(Boolean(info.ephemeral_storage))).catch(() => {});
-  }, []);
 
   // Inspector & Modal State
   const [inspectDoc, setInspectDoc] = useState<DocumentDetail | null>(null);
   const [deleteDocTarget, setDeleteDocTarget] = useState<DocumentItem | null>(null);
 
-  const fetchDocs = async () => {
+  const fetchDocs = async (allowResync = true) => {
     setLoading(true);
     try {
+      const hasFilters = Boolean(searchQuery || statusFilter || selectedCollectionFilter);
       const docs = await api.listDocuments({
         search: searchQuery || undefined,
         status: statusFilter || undefined,
         collection_id: selectedCollectionFilter || undefined
       });
+
+      // Automatically restore any browser-cached uploaded docs missing after a serverless cold start
+      if (allowResync && !hasFilters) {
+        const cached = getCachedDocs();
+        if (cached.length > 0) {
+          const remoteHashes = new Set(docs.map(d => d.content_hash));
+          const missing = cached.filter(d => !remoteHashes.has(d.content_hash));
+          if (missing.length > 0) {
+            await api.syncDocuments(missing);
+            await fetchDocs(false);
+            await reloadCollections();
+            return;
+          }
+        }
+      }
+
       setDocuments(docs);
     } catch (err: any) {
       setUploadError(err.message || 'Failed to load documents');
@@ -65,6 +80,24 @@ export const LibraryView: React.FC = () => {
         const resp = await api.uploadDocument(file, uploadCollectionId || undefined);
         if (resp.status === 'Indexed') {
           indexedCount += 1;
+          if (resp.content_hash && resp.chunks && resp.chunks.length > 0) {
+            saveCachedDoc({
+              id: resp.document_id,
+              original_name: resp.original_name,
+              mime_type: resp.mime_type || file.type || 'application/octet-stream',
+              size_bytes: resp.size_bytes ?? file.size,
+              content_hash: resp.content_hash,
+              collection_id: resp.collection_id ?? null,
+              collection_name: resp.collection_name ?? null,
+              chunks: resp.chunks.map(c => ({
+                chunk_index: c.chunk_index,
+                text: c.text,
+                page_number: c.page_number ?? null,
+                section_title: c.section_title ?? null,
+                content_hash: c.content_hash
+              }))
+            });
+          }
         } else {
           warnings.push(`${resp.original_name}: ${resp.error_message || resp.message}`);
         }
@@ -75,7 +108,7 @@ export const LibraryView: React.FC = () => {
       if (warnings.length > 0) {
         setUploadError(`Some files need attention — ${warnings.join('; ')}`);
       }
-      await fetchDocs();
+      await fetchDocs(false);
       await reloadCollections();
     } catch (err: any) {
       setUploadError(err.message || 'Upload failed');
@@ -87,8 +120,13 @@ export const LibraryView: React.FC = () => {
   const handleAssignCollection = async (docId: string, collectionId: string) => {
     setUploadError(null);
     try {
+      const targetDoc = documents.find(d => d.id === docId);
+      const colName = collections.find(c => c.id === collectionId)?.name || null;
       await api.updateDocument(docId, collectionId || null);
-      await fetchDocs();
+      if (targetDoc) {
+        updateCachedDocCollection(targetDoc.content_hash, collectionId || null, colName);
+      }
+      await fetchDocs(false);
       await reloadCollections();
     } catch (err: any) {
       setUploadError(`Failed to update collection: ${err.message}`);
@@ -105,7 +143,7 @@ export const LibraryView: React.FC = () => {
       } else {
         setUploadError(`Re-index warning for "${updated.original_name}": ${updated.error_message || updated.status}`);
       }
-      await fetchDocs();
+      await fetchDocs(false);
       await reloadCollections();
     } catch (err: any) {
       setUploadError(`Reindex failed: ${err.message}`);
@@ -117,8 +155,9 @@ export const LibraryView: React.FC = () => {
     setUploadError(null);
     try {
       await api.deleteDocument(deleteDocTarget.id);
+      removeCachedDoc(deleteDocTarget.content_hash);
       setDeleteDocTarget(null);
-      await fetchDocs();
+      await fetchDocs(false);
       await reloadCollections();
     } catch (err: any) {
       setUploadError(`Delete failed: ${err.message}`);
@@ -222,26 +261,6 @@ export const LibraryView: React.FC = () => {
           Inspect, upload, and govern the documents indexed for authorized RAG retrieval.
         </p>
       </div>
-
-      {isEphemeral && (
-        <div style={{
-          padding: '10px 14px',
-          backgroundColor: '#FEF3C7',
-          border: '1px solid #FCD34D',
-          borderRadius: 'var(--radius-md)',
-          color: '#92400E',
-          fontSize: '12.5px',
-          marginBottom: '18px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px'
-        }}>
-          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
-          <span>
-            <strong>Serverless demo mode:</strong> New uploads are stored temporarily in <code>/tmp</code> and may reset across Vercel cold starts or scaled instances. Connect a Postgres <code>DATABASE_URL</code> (or run locally) for permanent storage.
-          </span>
-        </div>
-      )}
 
       {/* Upload Zone */}
       <div

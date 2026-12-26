@@ -8,6 +8,7 @@ from app.schemas import (
     AskRequest, AskResponse, ConversationOut, ConversationDetail, MessageOut, CitationOut
 )
 from app.services.rag_service import get_rag_service
+from app.services.storage_service import get_storage_service
 
 router = APIRouter(prefix="/api/v1", tags=["Chat & RAG"])
 
@@ -21,6 +22,16 @@ def ask_question(
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     workspace = get_user_workspace(current_user, db)
+
+    # Restore any browser-cached uploaded docs if this serverless container missed them
+    if req.client_documents:
+        get_storage_service().sync_client_documents(
+            db=db,
+            workspace_id=workspace.id,
+            user_id=current_user.id,
+            client_docs=[d.model_dump() for d in req.client_documents]
+        )
+
     rag = get_rag_service()
     return rag.ask(
         db=db,

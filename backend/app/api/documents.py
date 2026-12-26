@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.auth import get_current_user, get_user_workspace
 from app.models import User, Document, DocumentChunk, Collection, DocumentStatus, AuditEvent
-from app.schemas import DocumentOut, DocumentDetail, ChunkOut, DocumentUploadResponse, DocumentUpdate
+from app.schemas import (
+    DocumentOut, DocumentDetail, ChunkOut, DocumentUploadResponse, DocumentUpdate, ClientDocumentIn
+)
 from app.services.storage_service import get_storage_service
 from app.services.vector_store import get_vector_store
 
@@ -89,13 +91,53 @@ async def upload_document(
     ))
     db.commit()
 
+    sorted_chunks = sorted(ingested_doc.chunks, key=lambda c: c.chunk_index)
+    chunks_out = [
+        ChunkOut(
+            id=c.id,
+            document_id=c.document_id,
+            chunk_index=c.chunk_index,
+            text=c.text,
+            page_number=c.page_number,
+            section_title=c.section_title,
+            start_offset=c.start_offset,
+            end_offset=c.end_offset,
+            content_hash=c.content_hash,
+            embedding_model=c.embedding_model,
+            ingestion_version=c.ingestion_version
+        )
+        for c in sorted_chunks
+    ]
+
     return DocumentUploadResponse(
         document_id=ingested_doc.id,
         original_name=ingested_doc.original_name,
         status=ingested_doc.status,
         message="Document uploaded and indexed successfully" if ingested_doc.status == DocumentStatus.INDEXED.value else f"Ingestion alert: {ingested_doc.error_message}",
-        error_message=ingested_doc.error_message
+        error_message=ingested_doc.error_message,
+        content_hash=ingested_doc.content_hash,
+        size_bytes=ingested_doc.size_bytes,
+        mime_type=ingested_doc.mime_type,
+        collection_id=ingested_doc.collection_id,
+        collection_name=ingested_doc.collection.name if ingested_doc.collection else None,
+        chunks=chunks_out
     )
+
+@router.post("/sync")
+def sync_documents(
+    client_docs: List[ClientDocumentIn],
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    workspace = get_user_workspace(current_user, db)
+    storage = get_storage_service()
+    restored = storage.sync_client_documents(
+        db=db,
+        workspace_id=workspace.id,
+        user_id=current_user.id,
+        client_docs=[d.model_dump() for d in client_docs]
+    )
+    return {"restored_count": len(restored), "restored_ids": restored}
 
 @router.get("", response_model=List[DocumentOut])
 def list_documents(

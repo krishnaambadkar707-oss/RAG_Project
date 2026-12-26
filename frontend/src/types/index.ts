@@ -100,12 +100,37 @@ export interface Message {
   created_at: string;
 }
 
+export interface ClientChunkInput {
+  chunk_index: number;
+  text: string;
+  page_number?: number | null;
+  section_title?: string | null;
+  content_hash?: string | null;
+}
+
+export interface ClientDocumentInput {
+  id?: string;
+  original_name: string;
+  mime_type: string;
+  size_bytes: number;
+  content_hash: string;
+  collection_id?: string | null;
+  collection_name?: string | null;
+  chunks: ClientChunkInput[];
+}
+
 export interface DocumentUploadResponse {
   document_id: string;
   original_name: string;
   status: DocumentStatus;
   message: string;
   error_message?: string | null;
+  content_hash?: string | null;
+  size_bytes?: number | null;
+  mime_type?: string | null;
+  collection_id?: string | null;
+  collection_name?: string | null;
+  chunks?: DocumentChunk[];
 }
 
 export interface SystemInfo {

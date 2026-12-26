@@ -170,8 +170,11 @@ class MockLLMProvider(LLMProvider):
             )
 
         scored_snippets.sort(key=lambda x: x[0], reverse=True)
-        relevant_snippets = [s[2] for s in scored_snippets[:3]]
-        cited_indices = sorted(list({s[1] for s in scored_snippets[:3]}))
+        top_score = scored_snippets[0][0]
+        # Keep only strongly relevant passages so low-scoring unrelated chunks don't tag along
+        filtered_snippets = [s for s in scored_snippets if s[0] >= top_score * 0.65][:3]
+        relevant_snippets = [s[2] for s in filtered_snippets]
+        cited_indices = sorted(list({s[1] for s in filtered_snippets}))
 
         answer_text = " ".join(relevant_snippets)
         return LLMResponse(

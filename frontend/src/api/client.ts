@@ -1,7 +1,9 @@
 import {
   MeResponse, DocumentItem, DocumentDetail, DocumentUploadResponse, CollectionItem,
-  AskResponse, Conversation, ConversationDetail, EvaluationRun, AuditEvent, User, SystemInfo
+  AskResponse, Conversation, ConversationDetail, EvaluationRun, AuditEvent, User,
+  SystemInfo, ClientDocumentInput
 } from '../types';
+import { getCachedDocs } from '../utils/clientDocCache';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
 
@@ -110,6 +112,13 @@ class ApiClient {
     });
   }
 
+  async syncDocuments(docs: ClientDocumentInput[]): Promise<{ restored_count: number; restored_ids: string[] }> {
+    return this.request('/documents/sync', {
+      method: 'POST',
+      body: JSON.stringify(docs)
+    });
+  }
+
   async updateDocument(id: string, collection_id: string | null): Promise<DocumentItem> {
     return this.request<DocumentItem>(`/documents/${id}`, {
       method: 'PATCH',
@@ -149,12 +158,14 @@ class ApiClient {
 
   // --- Chat ---
   async ask(question: string, conversation_id?: string, collection_ids?: string[]): Promise<AskResponse> {
+    const cachedDocs = getCachedDocs();
     return this.request<AskResponse>('/chat/ask', {
       method: 'POST',
       body: JSON.stringify({
         question,
         conversation_id,
-        collection_ids
+        collection_ids,
+        client_documents: cachedDocs.length > 0 ? cachedDocs : undefined
       })
     });
   }

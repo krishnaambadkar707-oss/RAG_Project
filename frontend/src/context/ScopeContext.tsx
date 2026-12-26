@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { CollectionItem } from '../types';
 import { api } from '../api/client';
+import { getCachedDocs } from '../utils/clientDocCache';
 
 interface ScopeContextType {
   collections: CollectionItem[];
@@ -27,10 +28,24 @@ export const ScopeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const reloadCollections = async () => {
     try {
-      const [cols, docs] = await Promise.all([
+      let [cols, docs] = await Promise.all([
         api.listCollections(),
         api.listDocuments()
       ]);
+
+      // Restore any browser-cached uploaded docs on a fresh serverless container before counting
+      const cached = getCachedDocs();
+      if (cached.length > 0) {
+        const remoteHashes = new Set(docs.map(d => d.content_hash));
+        const missing = cached.filter(d => !remoteHashes.has(d.content_hash));
+        if (missing.length > 0) {
+          await api.syncDocuments(missing);
+          [cols, docs] = await Promise.all([
+            api.listCollections(),
+            api.listDocuments()
+          ]);
+        }
+      }
       setCollections(cols);
       setSelectedCollectionId(prev => (prev && !cols.some(c => c.id === prev) ? null : prev));
       const indexedCount = docs.filter(d => d.status === 'Indexed').length;

@@ -264,3 +264,45 @@ def test_summary_query_matches_uploaded_filename(client: TestClient):
             client.delete(f"/api/v1/conversations/{cid}", headers=headers)
         client.delete(f"/api/v1/documents/{doc_id}", headers=headers)
 
+def test_cold_start_client_document_sync_restores_and_answers(client: TestClient):
+    token = _login(client, "admin", "AdminPass123!")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    payload = {
+        "question": "summarized the AI interview bot features",
+        "client_documents": [
+            {
+                "original_name": "AI_Interview_Bot_PRD.pdf",
+                "mime_type": "application/pdf",
+                "size_bytes": 15400,
+                "content_hash": "deadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678",
+                "chunks": [
+                    {
+                        "chunk_index": 0,
+                        "text": "Core features include adaptive technical questioning, real-time speech transcription, automated rubric scoring, and detailed candidate feedback reports.",
+                        "page_number": 1,
+                        "section_title": "Features"
+                    }
+                ]
+            }
+        ]
+    }
+
+    ask = client.post("/api/v1/chat/ask", json=payload, headers=headers)
+    assert ask.status_code == 200, ask.text
+    data = ask.json()
+    assert data["status"] == "success"
+    assert any(c["filename"] == "AI_Interview_Bot_PRD.pdf" for c in data["citations"])
+    assert "adaptive" in data["answer"].lower()
+
+    # Calling sync a second time must be idempotent (no duplicate document)
+    sync2 = client.post("/api/v1/documents/sync", json=payload["client_documents"], headers=headers)
+    assert sync2.status_code == 200
+    assert sync2.json()["restored_count"] == 0
+
+    # Clean up synced doc & conversation
+    client.delete(f"/api/v1/conversations/{data['conversation_id']}", headers=headers)
+    for d in client.get("/api/v1/documents", headers=headers).json():
+        if d["content_hash"] == payload["client_documents"][0]["content_hash"]:
+            client.delete(f"/api/v1/documents/{d['id']}", headers=headers)
+
