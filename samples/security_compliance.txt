@@ -1,0 +1,14 @@
+Atlas Knowledge Platform — Enterprise Security & Data Retention Specification
+
+Section 1: Data Encryption Standards
+All customer documents, vector chunks, and conversation logs are encrypted in transit using TLS 1.3 with forward secrecy. Data at rest is encrypted using AES-256 with tenant-isolated customer-managed keys (CMEK) supported upon enterprise tier activation.
+
+Section 2: Retention and Deletion Guarantees
+When an authorized administrator deletes a document from the Knowledge Library, the platform executes a hard deletion protocol within 60 seconds:
+- The raw source file is removed from disk and object storage.
+- All derived document chunks are purged from SQLite/PostgreSQL metadata tables.
+- Associated vector embeddings are excised from the dense vector index.
+- Retrieval caches are invalidated across all active nodes.
+
+Section 3: Access Control & Scope Boundaries
+Cross-tenant retrieval is strictly blocked at the database and vector query layers. Every query vector is filtered by workspace_id and authorized collection_id before candidate scoring occurs. Members cannot infer or retrieve chunks from unauthorized workspaces.

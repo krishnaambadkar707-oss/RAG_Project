@@ -1,0 +1,137 @@
+:root {
+  /* Design Tokens from UI/UX Specification */
+  --color-canvas: #F7F6F2;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #FDFDFB;
+  --color-ink-primary: #20252B;
+  --color-ink-secondary: #626B73;
+  --color-ink-muted: #8E97A0;
+  --color-divider: #E4E2DC;
+  --color-divider-light: #EFECE6;
+
+  /* Accents */
+  --color-primary: #4357C5;
+  --color-primary-hover: #3646A3;
+  --color-primary-light: #EEF1FD;
+  --color-teal-evidence: #167C78;
+  --color-teal-light: #E6F4F3;
+  --color-focus-ring: #2D63D8;
+
+  /* Semantic status badges */
+  --color-status-indexed: #0F766E;
+  --color-status-indexed-bg: #E6F4F1;
+  --color-status-processing: #B45309;
+  --color-status-processing-bg: #FEF3C7;
+  --color-status-queued: #4B5563;
+  --color-status-queued-bg: #F3F4F6;
+  --color-status-attention: #B91C1C;
+  --color-status-attention-bg: #FEE2E2;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: Georgia, "Times New Roman", serif;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Shadows (subtle, quiet confidence) */
+  --shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
+  --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02);
+  --shadow-dropdown: 0 4px 16px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
+  --shadow-drawer: -4px 0 24px rgba(0, 0, 0, 0.07);
+
+  /* Transitions */
+  --transition-fast: 140ms ease-in-out;
+  --transition-normal: 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--color-canvas);
+  color: var(--color-ink-primary);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D5D2CB;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #B8B4AA;
+}
+
+/* Base Accessibility Focus Rings */
+:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Utilities */
+.app-container {
+  display: flex;
+  height: 100vh;
+  width: 100vw;
+  overflow: hidden;
+  background-color: var(--color-canvas);
+}
+
+.main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background-color: var(--color-canvas);
+  position: relative;
+}
+
+.view-body {
+  flex: 1;
+  overflow-y: auto;
+  position: relative;
+}
+
+/* Button Reset & Base */
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+input, textarea, select {
+  font-family: inherit;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-spin {
+  animation: spin 1s linear infinite;
+}

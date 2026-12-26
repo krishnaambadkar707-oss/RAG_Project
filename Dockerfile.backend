@@ -1,0 +1,22 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY backend/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY backend/ /app/backend/
+COPY samples/ /app/samples/
+COPY Enterprise_RAG_Knowledge_Assistant_PRD.pdf /app/
+COPY Enterprise_RAG_Knowledge_Assistant_UI_UX_Design.pdf /app/
+
+WORKDIR /app/backend
+
+EXPOSE 8000
+
+CMD ["python", "run.py"]
