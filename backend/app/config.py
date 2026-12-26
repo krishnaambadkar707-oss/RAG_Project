@@ -3,8 +3,14 @@ from typing import List
 import os
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA_DIR = os.path.join(BASE_DIR, "data")
-DEFAULT_DB_FILE = os.path.join(BASE_DIR, "atlas_knowledge.db").replace("\\", "/")
+IS_VERCEL = os.getenv("VERCEL") == "1"
+
+if IS_VERCEL:
+    DATA_DIR = "/tmp/atlas_data"
+    DEFAULT_DB_FILE = "/tmp/atlas_knowledge.db"
+else:
+    DATA_DIR = os.path.join(BASE_DIR, "data")
+    DEFAULT_DB_FILE = os.path.join(BASE_DIR, "atlas_knowledge.db").replace("\\", "/")
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
