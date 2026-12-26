@@ -150,7 +150,8 @@ def system_info(
         similarity_threshold=settings.SIMILARITY_THRESHOLD,
         total_documents=total_docs,
         indexed_documents=indexed_docs,
-        total_chunks=total_chunks
+        total_chunks=total_chunks,
+        ephemeral_storage=(os.getenv("VERCEL") == "1" and settings.DATABASE_URL.startswith("sqlite"))
     )
 
 if __name__ == "__main__":

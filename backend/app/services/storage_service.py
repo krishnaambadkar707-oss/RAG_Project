@@ -53,9 +53,13 @@ class StorageService:
 
             # 3. Embed chunks in batch BEFORE deleting existing index entries
             #    so a transient embedding failure preserves the previous working index.
-            #    Prepend section title for contextual retrieval accuracy across headings/bodies.
+            #    Include cleaned filename + section title for contextual retrieval accuracy.
+            import re as _re
+            name_stem = _re.sub(r"[_\-\.]+", " ", os.path.splitext(doc.original_name)[0]).strip()
             texts = [
-                f"{c.section_title}\n{c.text}" if c.section_title and c.section_title not in c.text else c.text
+                f"{name_stem}\n{c.section_title}\n{c.text}"
+                if c.section_title and c.section_title not in c.text
+                else f"{name_stem}\n{c.text}"
                 for c in chunks
             ]
             vectors = self.embedder.embed_batch(texts)

@@ -124,6 +124,7 @@ export interface SystemInfo {
   total_documents: number;
   indexed_documents: number;
   total_chunks: number;
+  ephemeral_storage?: boolean;
 }
 
 export interface Conversation {

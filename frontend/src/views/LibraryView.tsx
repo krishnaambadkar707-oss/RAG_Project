@@ -21,6 +21,11 @@ export const LibraryView: React.FC = () => {
   const [uploadCollectionId, setUploadCollectionId] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const [isEphemeral, setIsEphemeral] = useState(false);
+
+  useEffect(() => {
+    api.getSystemInfo().then(info => setIsEphemeral(Boolean(info.ephemeral_storage))).catch(() => {});
+  }, []);
 
   // Inspector & Modal State
   const [inspectDoc, setInspectDoc] = useState<DocumentDetail | null>(null);
@@ -217,6 +222,26 @@ export const LibraryView: React.FC = () => {
           Inspect, upload, and govern the documents indexed for authorized RAG retrieval.
         </p>
       </div>
+
+      {isEphemeral && (
+        <div style={{
+          padding: '10px 14px',
+          backgroundColor: '#FEF3C7',
+          border: '1px solid #FCD34D',
+          borderRadius: 'var(--radius-md)',
+          color: '#92400E',
+          fontSize: '12.5px',
+          marginBottom: '18px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px'
+        }}>
+          <AlertTriangle size={15} style={{ flexShrink: 0 }} />
+          <span>
+            <strong>Serverless demo mode:</strong> New uploads are stored temporarily in <code>/tmp</code> and may reset across Vercel cold starts or scaled instances. Connect a Postgres <code>DATABASE_URL</code> (or run locally) for permanent storage.
+          </span>
+        </div>
+      )}
 
       {/* Upload Zone */}
       <div

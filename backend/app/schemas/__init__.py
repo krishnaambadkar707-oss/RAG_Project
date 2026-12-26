@@ -92,6 +92,7 @@ class SystemInfoResponse(BaseModel):
     total_documents: int
     indexed_documents: int
     total_chunks: int
+    ephemeral_storage: bool = False
 
 # --- Collections ---
 class CollectionCreate(BaseModel):

@@ -224,3 +224,43 @@ def test_vercel_cors_preflight_allowed(client: TestClient):
     assert resp.status_code == 200
     assert resp.headers.get("access-control-allow-origin") == "https://rag-project-n55k.vercel.app"
 
+def test_summary_query_matches_uploaded_filename(client: TestClient):
+    token = _login(client, "admin", "AdminPass123!")
+    headers = {"Authorization": f"Bearer {token}"}
+    content = (
+        b"# AI Interview Bot PRD\n\n"
+        b"Core product features include adaptive technical questioning, real-time speech transcription, "
+        b"automated rubric scoring, and structured candidate feedback reports.\n"
+    )
+    up = client.post(
+        "/api/v1/documents",
+        files={"file": ("AI_Interview_Bot_PRD.pdf", content, "application/pdf")},
+        headers=headers,
+    )
+    assert up.status_code == 200 and up.json()["status"] == "Indexed"
+    doc_id = up.json()["document_id"]
+    conv_ids = []
+    try:
+        for q in ["summarized the AI interview bot features", "summarized the AI_Interview_Bot features"]:
+            ask = client.post("/api/v1/chat/ask", json={"question": q}, headers=headers)
+            assert ask.status_code == 200
+            data = ask.json()
+            conv_ids.append(data["conversation_id"])
+            assert data["status"] == "success", f"Unexpected abstention for {q}: {data}"
+            assert any(c["filename"] == "AI_Interview_Bot_PRD.pdf" for c in data["citations"])
+            assert "adaptive" in data["answer"].lower() or "rubric" in data["answer"].lower()
+
+        # Unrelated question must STILL strictly abstain!
+        abs_q = client.post(
+            "/api/v1/chat/ask",
+            json={"question": "What is the secret recipe for Martian hot chocolate on Jupiter station 9?"},
+            headers=headers,
+        )
+        assert abs_q.status_code == 200
+        conv_ids.append(abs_q.json()["conversation_id"])
+        assert abs_q.json()["status"] == "insufficient_evidence"
+    finally:
+        for cid in conv_ids:
+            client.delete(f"/api/v1/conversations/{cid}", headers=headers)
+        client.delete(f"/api/v1/documents/{doc_id}", headers=headers)
+

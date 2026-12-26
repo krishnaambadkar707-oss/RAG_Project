@@ -1,3 +1,5 @@
+import os
+import re
 import time
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session
@@ -8,14 +10,121 @@ from app.models import (
 from app.schemas import CitationOut, SearchStats, AskResponse
 from app.services.embeddings import get_embedding_provider
 from app.services.llm import get_llm_provider
-from app.services.vector_store import get_vector_store
+from app.services.vector_store import get_vector_store, QueryResult
 from app.core.security import sanitize_user_prompt
+
+_QUERY_STOP_WORDS = {
+    "what", "is", "are", "was", "were", "the", "how", "do", "does", "did",
+    "to", "a", "an", "of", "and", "or", "in", "for", "on", "with", "by",
+    "from", "at", "as", "can", "could", "should", "would", "will", "you",
+    "tell", "me", "about", "this", "that", "these", "those", "there", "their",
+    "it", "its", "be", "have", "has", "had", "when", "where", "which", "who",
+    "why", "explain", "describe", "give", "show", "exact", "specific",
+    "summarize", "summarized", "summarise", "summarised", "summary",
+    "overview", "highlights", "list", "all", "please", "document", "file", "pdf"
+}
+
+_SUMMARY_WORDS = {
+    "summarize", "summarized", "summarise", "summarised", "summary",
+    "overview", "highlights", "tldr", "recap", "describe"
+}
+
+def _extract_tokens(text: str) -> set:
+    return {t for t in re.findall(r"[a-z0-9]+", text.lower()) if len(t) > 1 and t not in _QUERY_STOP_WORDS}
 
 class RAGService:
     def __init__(self):
         self.embedding_provider = get_embedding_provider()
         self.llm_provider = get_llm_provider()
         self.vector_store = get_vector_store()
+
+    def _hybrid_keyword_fallback(
+        self,
+        db: Session,
+        question: str,
+        workspace_id: str,
+        valid_collection_ids: Optional[List[str]],
+        existing_results: List[QueryResult],
+        top_k: int
+    ) -> List[QueryResult]:
+        """
+        Augment dense vector search with scoped filename + keyword matching.
+        Helps broad summary queries (e.g. 'summarize AI_Interview_Bot features')
+        find the right document while keeping strict workspace/collection isolation
+        and strict abstention on unrelated questions.
+        """
+        if collection_ids_empty := (valid_collection_ids is not None and len(valid_collection_ids) == 0):
+            return existing_results
+
+        q_lower_tokens = set(re.findall(r"[a-z0-9]+", question.lower()))
+        is_summary = bool(q_lower_tokens & _SUMMARY_WORDS)
+        q_keywords = _extract_tokens(question)
+        if not q_keywords:
+            return existing_results
+
+        # Fetch authorized documents in scope
+        doc_q = db.query(Document).filter(Document.workspace_id == workspace_id)
+        if valid_collection_ids is not None:
+            doc_q = doc_q.filter(Document.collection_id.in_(valid_collection_ids))
+        docs = doc_q.all()
+        if not docs:
+            return existing_results
+
+        doc_map = {d.id: d for d in docs}
+        existing_ids = {r.chunk_id for r in existing_results}
+
+        # Score documents by filename stem token overlap (handles underscores/hyphens!)
+        matched_doc_scores: Dict[str, float] = {}
+        for d in docs:
+            stem = os.path.splitext(d.original_name)[0]
+            fn_tokens = _extract_tokens(stem)
+            overlap = fn_tokens & q_keywords
+            if overlap and (len(overlap) >= 2 or (is_summary and len(overlap) >= 1 and len(fn_tokens) <= 4)):
+                matched_doc_scores[d.id] = len(overlap) / max(1, len(fn_tokens))
+
+        # Only run content keyword scan if we have fewer than top_k dense hits OR a filename matched
+        if len(existing_results) >= top_k and not matched_doc_scores:
+            return existing_results
+
+        chunks = db.query(DocumentChunk).filter(DocumentChunk.document_id.in_(list(doc_map.keys()))).all()
+        extra_candidates: List[QueryResult] = []
+        for ch in chunks:
+            if ch.id in existing_ids:
+                continue
+            doc = doc_map[ch.document_id]
+            fn_score = matched_doc_scores.get(doc.id, 0.0)
+            chunk_tokens = _extract_tokens((ch.section_title or "") + " " + ch.text)
+            kw_overlap = chunk_tokens & q_keywords
+
+            # Strict gate: require filename match OR >=2 distinct keyword hits (avoid false positives)
+            if fn_score > 0.0 or len(kw_overlap) >= 2:
+                kw_ratio = len(kw_overlap) / max(1, len(q_keywords))
+                combined_score = min(0.95, round(0.45 * fn_score + 0.55 * kw_ratio, 4))
+                # Slightly favor earlier chunks when summarizing a matched file
+                if is_summary and fn_score > 0.0:
+                    combined_score = max(combined_score, round(0.55 - 0.01 * min(ch.chunk_index, 10), 4))
+                extra_candidates.append(QueryResult(
+                    chunk_id=ch.id,
+                    document_id=ch.document_id,
+                    workspace_id=doc.workspace_id,
+                    collection_id=doc.collection_id,
+                    chunk_index=ch.chunk_index,
+                    text=ch.text,
+                    score=combined_score,
+                    metadata={
+                        "filename": doc.original_name,
+                        "page_number": ch.page_number,
+                        "section_title": ch.section_title
+                    }
+                ))
+
+        if not extra_candidates:
+            return existing_results
+
+        # If a specific document filename matched strongly, prioritize its chunks up front
+        merged = list(existing_results) + extra_candidates
+        merged.sort(key=lambda r: (1 if r.document_id in matched_doc_scores else 0, r.score), reverse=True)
+        return merged[:top_k]
 
     def ask(
         self,
@@ -89,7 +198,7 @@ class RAGService:
         retrieval_start = time.time()
         query_vector = self.embedding_provider.embed_text(sanitized_q)
 
-        # 3. Vector search with strict scope isolation
+        # 3. Hybrid search with strict scope isolation (dense vector + filename/keyword fallback)
         search_results = []
         if collection_ids and valid_collection_ids == []:
             # Requested collections do not belong to workspace (or none exist) -> empty result
@@ -101,6 +210,14 @@ class RAGService:
                 collection_ids=valid_collection_ids,
                 top_k=settings.TOP_K_RETRIEVAL,
                 similarity_threshold=settings.SIMILARITY_THRESHOLD
+            )
+            search_results = self._hybrid_keyword_fallback(
+                db=db,
+                question=sanitized_q,
+                workspace_id=workspace_id,
+                valid_collection_ids=valid_collection_ids,
+                existing_results=search_results,
+                top_k=settings.TOP_K_RETRIEVAL
             )
         retrieval_ms = int((time.time() - retrieval_start) * 1000)
 

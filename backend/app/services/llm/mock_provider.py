@@ -10,7 +10,14 @@ STOP_WORDS = {
     "from", "at", "as", "can", "could", "should", "would", "will", "you",
     "tell", "me", "about", "this", "that", "these", "those", "there", "their",
     "it", "its", "be", "have", "has", "had", "when", "where", "which", "who",
-    "why", "explain", "describe", "give", "show", "exact", "specific"
+    "why", "explain", "describe", "give", "show", "exact", "specific",
+    "summarize", "summarized", "summarise", "summarised", "summary",
+    "overview", "highlights", "tldr", "recap", "please", "document", "file", "pdf"
+}
+
+SUMMARY_TRIGGERS = {
+    "summarize", "summarized", "summarise", "summarised", "summary",
+    "overview", "highlights", "tldr", "recap"
 }
 
 class MockLLMProvider(LLMProvider):
@@ -50,19 +57,21 @@ class MockLLMProvider(LLMProvider):
             )
 
         q_words = set(re.findall(r"[a-z0-9#]+", question.lower()))
+        is_summary = bool(q_words & SUMMARY_TRIGGERS)
         q_keywords = {w for w in q_words if w not in STOP_WORDS and len(w) > 1}
         if not q_keywords:
             q_keywords = q_words
 
         # Require meaningful overlap to avoid citing unrelated chunks
-        min_overlap = 1 if len(q_keywords) <= 2 else 2
+        min_overlap = 1 if (is_summary or len(q_keywords) <= 2) else 2
 
         # Compute document-frequency across retrieved chunks so generic corpus words
         # (like "atlas" or "knowledge") don't drown out specific query terms.
         n_docs = len(retrieved_contexts)
         df = Counter()
         for item in retrieved_contexts:
-            chunk_terms = set(re.findall(r"[a-z0-9#]+", (item.get("text", "") + " " + (item.get("section_title") or "")).lower()))
+            fn_text = (item.get("filename") or "").replace("_", " ").replace("-", " ")
+            chunk_terms = set(re.findall(r"[a-z0-9#]+", (item.get("text", "") + " " + (item.get("section_title") or "") + " " + fn_text).lower()))
             for kw in q_keywords:
                 if kw in chunk_terms:
                     df[kw] += 1
@@ -74,28 +83,52 @@ class MockLLMProvider(LLMProvider):
 
         for idx, item in enumerate(retrieved_contexts):
             text = item.get("text", "")
+            fn_text = (item.get("filename") or "").replace("_", " ").replace("-", " ")
+            fn_words = set(re.findall(r"[a-z0-9#]+", fn_text.lower()))
+            fn_matches = len(fn_words & q_keywords)
+
             # Split cleanly on sentence endings and line breaks so bullet items stay crisp
             segments = re.split(r"(?<=[.!?])\s+|\n+", text)
             matching_sentences = []
+            substantive_sentences = []
 
             for seg in segments:
                 clean_seg = re.sub(r"\s+", " ", seg.strip().lstrip("-*• ").strip())
                 if len(clean_seg) < 12:
                     continue
+                is_header = self._is_boilerplate_header(clean_seg)
+                if not is_header:
+                    substantive_sentences.append(clean_seg)
                 seg_words = set(re.findall(r"[a-z0-9#]+", clean_seg.lower()))
                 overlap = seg_words & q_keywords
                 if overlap:
                     idf_score = sum(idf[w] for w in overlap)
                     coverage = len(overlap) / max(1, len(q_keywords))
-                    is_header = self._is_boilerplate_header(clean_seg)
                     effective_rank = idf_score + coverage - (2.0 if is_header else 0.0)
                     matching_sentences.append((len(overlap), effective_rank, clean_seg))
+
+            if is_summary and fn_matches >= 1 and substantive_sentences:
+                # For summary queries targeting a matched document filename, synthesize key points cleanly
+                chosen = []
+                for sent in (
+                    [s[2] for s in sorted(matching_sentences, key=lambda x: (x[1], x[0]), reverse=True) if not self._is_boilerplate_header(s[2])]
+                    + substantive_sentences
+                ):
+                    norm = re.sub(r"\W+", "", sent.lower())[:80]
+                    if norm not in seen_normalized and sent not in chosen:
+                        seen_normalized.add(norm)
+                        chosen.append(sent)
+                    if len(chosen) >= 3:
+                        break
+                if chosen:
+                    scored_snippets.append((10.0 + fn_matches - idx * 0.1, idx + 1, f"{' '.join(chosen)} [{idx + 1}]"))
+                continue
 
             if matching_sentences:
                 matching_sentences.sort(key=lambda x: (x[1], x[0]), reverse=True)
                 best_overlap, best_rank, top_sent = matching_sentences[0]
                 section_words = set(re.findall(r"[a-z0-9#]+", (item.get("section_title") or "").lower()))
-                chunk_words = set(re.findall(r"[a-z0-9#]+", text.lower())) | section_words
+                chunk_words = set(re.findall(r"[a-z0-9#]+", text.lower())) | section_words | fn_words
                 chunk_overlap = len(chunk_words & q_keywords)
 
                 if best_overlap >= min_overlap or chunk_overlap >= min_overlap:

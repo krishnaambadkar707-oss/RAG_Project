@@ -34,8 +34,19 @@ class LocalVectorStore:
     def __init__(self, persistence_file: Optional[str] = None):
         self.persistence_file = persistence_file or os.path.join(settings.VECTOR_STORE_PATH, "index.json")
         self._lock = threading.RLock()
+        self._last_mtime: float = 0.0
         self.records: Dict[str, VectorRecord] = {}
         self._load()
+
+    def _reload_if_changed(self):
+        with self._lock:
+            if os.path.exists(self.persistence_file):
+                try:
+                    mtime = os.path.getmtime(self.persistence_file)
+                    if mtime > self._last_mtime:
+                        self._load()
+                except OSError:
+                    pass
 
     def _load(self):
         with self._lock:
@@ -43,9 +54,12 @@ class LocalVectorStore:
                 try:
                     with open(self.persistence_file, "r", encoding="utf-8") as f:
                         data = json.load(f)
+                        loaded: Dict[str, VectorRecord] = {}
                         for item in data:
                             rec = VectorRecord(**item)
-                            self.records[rec.id] = rec
+                            loaded[rec.id] = rec
+                        self.records = loaded
+                    self._last_mtime = os.path.getmtime(self.persistence_file)
                 except Exception:
                     self.records = {}
 
@@ -57,6 +71,10 @@ class LocalVectorStore:
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump([rec.model_dump() for rec in self.records.values()], f, ensure_ascii=False)
             os.replace(tmp_path, self.persistence_file)
+            try:
+                self._last_mtime = os.path.getmtime(self.persistence_file)
+            except OSError:
+                pass
 
     def add_records(self, new_records: List[VectorRecord]):
         with self._lock:
@@ -119,6 +137,7 @@ class LocalVectorStore:
         top_k: int = 4,
         similarity_threshold: float = 0.18
     ) -> List[QueryResult]:
+        self._reload_if_changed()
         scored_candidates: List[QueryResult] = []
         allowed_cols = set(collection_ids) if collection_ids else None
 
